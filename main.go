@@ -1,46 +1,96 @@
 package main
 
 import (
-	"database/sql"
 	"fmt"
+	"html/template"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
-	"github.com/goji/httpauth"
-	"goji.io"
-	"goji.io/pat"
+	"github.com/BurntSushi/migration"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/gorilla/feeds"
+	"github.com/jmoiron/sqlx"
 
 	_ "github.com/lib/pq"
 )
 
+const homeTmplStr = `
+	<!DOCTYPE html>
+	<html>
+		<head>
+			<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/picnic">
+		</head>
+		<body>
+			<form method="POST" action="/" class="flex center">
+				<input type="text" name="url" placeholder="url"></input>					
+				<input type="text" name="description" placeholder="description"></input>
+				<input type="text" name="time_delay" placeholder="time delay"></input>
+				<input type="submit" class="button"></input>
+			</form>
+		</body>
+	</html>
+`
+
+type entry struct {
+	URL         string    `db:"url"`
+	Description string    `db:"description"`
+	ShowTime    time.Time `db:"show_time"`
+}
+
+func check(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
 func main() {
 	dbURL := os.Getenv("DB_URL")
-	db, err := sql.Open("postgres", dbURL)
-	if err != nil {
-		fmt.Printf("failed to open db: %v", err)
-		os.Exit(-1)
-	}
 
-	authOpts := httpauth.AuthOptions{
-		Realm:    "Restricted",
-		User:     os.Getenv("LATERRSS_USER"),
-		Password: os.Getenv("LATERRSS_PASSWORD"),
-	}
+	migrated, err := migration.Open("postgres", dbURL, migrations())
+	check(err)
 
-	mux := goji.NewMux()
-	mux.Handle(pat.Get("/"), httpauth.BasicAuth(authOpts)(http.HandlerFunc(home)))
-	mux.Handle(pat.Post("/"), httpauth.BasicAuth(authOpts)(handleAddURL(db)))
-	mux.HandleFunc(pat.Get("/feed"), genRSS)
+	db := sqlx.NewDb(migrated, "postgres")
+	check(err)
+
+	user := os.Getenv("LATERRSS_USER")
+	password := os.Getenv("LATERRSS_PASSWORD")
+	creds := make(map[string]string)
+	creds[user] = password
+
+	homeTmpl := template.Must(template.New("home").Parse(homeTmplStr))
+
+	mux := chi.NewMux()
+	mux.Group(func(pub chi.Router) {
+		mux.Get("/feed", genRSS(db))
+	})
+
+	mux.Group(func(authed chi.Router) {
+		mux.Use(middleware.BasicAuth("Restricted", creds))
+
+		mux.Get("/", home(homeTmpl))
+		mux.Post("/", handleAddURL(db))
+	})
+
 	http.ListenAndServe(":8000", mux)
 }
 
-func home(w http.ResponseWriter, r *http.Request) {
-	// show form for url submission
+func home(tmpl *template.Template) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		err := tmpl.Execute(w, nil)
+		if err != nil {
+			fmt.Printf("error rendering home template: %v", err)
+		}
+	}
 }
 
-func handleAddURL(db *sql.DB) http.HandlerFunc {
+func handleAddURL(db *sqlx.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		tx := db.MustBegin()
+		defer tx.Commit()
+
 		u := r.FormValue("url")
 		desc := r.FormValue("description")
 		timeDelay := r.FormValue("time_delay")
@@ -51,17 +101,66 @@ func handleAddURL(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		now := time.Now().UTC()
-		showTime := now.Add(timeDelayDur)
+		showTime := time.Now().Add(timeDelayDur)
 
+		row := entry{
+			URL:         u,
+			Description: desc,
+			ShowTime:    showTime,
+		}
 		// save values to postgres db
 		// convert time delay into a UTC time when it should appear in the feed
+
+		_, err = tx.NamedExec("INSERT INTO entries (url, description, show_time) VALUES (:url, :description, :show_time)", &row)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("Database error: %v", err), http.StatusInternalServerError)
+			return
+		}
 	}
 }
 
-func genRSS(w http.ResponseWriter, r *http.Request) {
-	// generate the RSS feed upon request
-	// rip through database in descending time order and generate the rss feed
+func migrations() []migration.Migrator {
+	return []migration.Migrator{createEntries}
+}
 
-	// figure out how to handle created/updated time for the feed itself
+func createEntries(tx migration.LimitedTx) error {
+	_, err := tx.Exec("CREATE TABLE entries (url text, description text, show_time timestamp)")
+	return err
+}
+
+func genRSS(db *sqlx.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		// generate the RSS feed upon request
+		feed := feeds.Feed{
+			Title:       "LaterRSS",
+			Link:        &feeds.Link{Href: "https://jbo.io"},
+			Description: "Links to read later",
+		}
+		// rip through database in descending time order and generate the rss feed
+		var entries []entry
+		err := db.Select(&entries, "SELECT * FROM entries WHERE show_time < now() ORDER BY show_time DESC")
+		if err != nil {
+			http.Error(w, fmt.Sprintf("Database error: %v", err), http.StatusInternalServerError)
+			return
+		}
+
+		if len(entries) > 0 {
+			feed.Updated = entries[0].ShowTime
+			for i, entry := range entries {
+				feed.Add(&feeds.Item{
+					Title:       "LaterRSS Link",
+					Link:        &feeds.Link{Href: entry.URL},
+					Description: entry.Description,
+					Created:     entry.ShowTime,
+					Id:          strconv.Itoa(i),
+				})
+			}
+		}
+
+		err = feed.WriteAtom(w)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("Feed write error: %v", err), http.StatusInternalServerError)
+			return
+		}
+	}
 }
