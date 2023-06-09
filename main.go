@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"html/template"
+	"log"
 	"net/http"
 	"os"
 	"strconv"
@@ -22,13 +23,22 @@ const homeTmplStr = `
 	<html>
 		<head>
 			<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/picnic">
+			<style>
+				form {
+					padding: 10em;
+				}
+
+				input {
+					margin-bottom: 5px;
+				}
+			</style>
 		</head>
 		<body>
 			<form method="POST" action="/" class="flex center">
 				<input type="text" name="url" placeholder="url"></input>					
 				<input type="text" name="description" placeholder="description"></input>
 				<input type="text" name="time_delay" placeholder="time delay"></input>
-				<input type="submit" class="button"></input>
+				<input type="submit" class="button" value="Submit"></input>
 			</form>
 		</body>
 	</html>
@@ -47,7 +57,12 @@ func check(err error) {
 }
 
 func main() {
-	dbURL := os.Getenv("DB_URL")
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+
+	dbURL := os.Getenv("DATABASE_URL")
 
 	migrated, err := migration.Open("postgres", dbURL, migrations())
 	check(err)
@@ -64,24 +79,25 @@ func main() {
 
 	mux := chi.NewMux()
 	mux.Group(func(pub chi.Router) {
-		mux.Get("/feed", genRSS(db))
+		pub.Get("/feed", genRSS(db))
 	})
 
 	mux.Group(func(authed chi.Router) {
-		mux.Use(middleware.BasicAuth("Restricted", creds))
+		authed.Use(middleware.BasicAuth("Restricted", creds))
 
-		mux.Get("/", home(homeTmpl))
-		mux.Post("/", handleAddURL(db))
+		authed.Get("/", home(homeTmpl))
+		authed.Post("/", handleAddURL(db))
 	})
 
-	http.ListenAndServe(":8000", mux)
+	log.Printf("Listening on %s\n", port)
+	log.Fatal(http.ListenAndServe(":"+port, mux))
 }
 
 func home(tmpl *template.Template) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		err := tmpl.Execute(w, nil)
 		if err != nil {
-			fmt.Printf("error rendering home template: %v", err)
+			log.Printf("error rendering home template: %v", err)
 		}
 	}
 }
@@ -89,7 +105,6 @@ func home(tmpl *template.Template) http.HandlerFunc {
 func handleAddURL(db *sqlx.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tx := db.MustBegin()
-		defer tx.Commit()
 
 		u := r.FormValue("url")
 		desc := r.FormValue("description")
@@ -97,6 +112,7 @@ func handleAddURL(db *sqlx.DB) http.HandlerFunc {
 
 		timeDelayDur, err := time.ParseDuration(timeDelay)
 		if err != nil {
+			_ = tx.Rollback()
 			http.Error(w, "Invalid duration", http.StatusBadRequest)
 			return
 		}
@@ -113,8 +129,14 @@ func handleAddURL(db *sqlx.DB) http.HandlerFunc {
 
 		_, err = tx.NamedExec("INSERT INTO entries (url, description, show_time) VALUES (:url, :description, :show_time)", &row)
 		if err != nil {
+			err = tx.Rollback()
 			http.Error(w, fmt.Sprintf("Database error: %v", err), http.StatusInternalServerError)
 			return
+		}
+
+		err = tx.Commit()
+		if err != nil {
+			http.Error(w, fmt.Sprintf("Failed to add url: %v", err), http.StatusInternalServerError)
 		}
 	}
 }
