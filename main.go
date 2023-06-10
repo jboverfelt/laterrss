@@ -161,7 +161,7 @@ func genRSS(db *sqlx.DB) http.HandlerFunc {
 		feed := feeds.Feed{
 			Title:       "LaterRSS",
 			Author:      author,
-			Link:        &feeds.Link{Href: "https://laterrss.jbo.io/feed", Rel: "self"},
+			Link:        &feeds.Link{Href: r.URL.String(), Rel: "self"},
 			Description: "Links to read later",
 		}
 
