@@ -6,7 +6,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"strconv"
 	"time"
 
 	"github.com/BurntSushi/migration"
@@ -79,6 +78,8 @@ func main() {
 
 	mux := chi.NewMux()
 	mux.Group(func(pub chi.Router) {
+		pub.Use(middleware.Throttle(25))
+
 		pub.Get("/feed", genRSS(db))
 	})
 
@@ -138,6 +139,8 @@ func handleAddURL(db *sqlx.DB) http.HandlerFunc {
 		if err != nil {
 			http.Error(w, fmt.Sprintf("Failed to add url: %v", err), http.StatusInternalServerError)
 		}
+
+		http.Redirect(w, r, "/", http.StatusFound)
 	}
 }
 
@@ -151,13 +154,17 @@ func createEntries(tx migration.LimitedTx) error {
 }
 
 func genRSS(db *sqlx.DB) http.HandlerFunc {
+	author := &feeds.Author{Name: "Justin Overfelt"}
+
 	return func(w http.ResponseWriter, r *http.Request) {
 		// generate the RSS feed upon request
 		feed := feeds.Feed{
 			Title:       "LaterRSS",
-			Link:        &feeds.Link{Href: "https://jbo.io"},
+			Author:      author,
+			Link:        &feeds.Link{Href: "https://laterrss.jbo.io/feed", Rel: "self"},
 			Description: "Links to read later",
 		}
+
 		// rip through database in descending time order and generate the rss feed
 		var entries []entry
 		err := db.Select(&entries, "SELECT * FROM entries WHERE show_time < now() ORDER BY show_time DESC")
@@ -168,13 +175,14 @@ func genRSS(db *sqlx.DB) http.HandlerFunc {
 
 		if len(entries) > 0 {
 			feed.Updated = entries[0].ShowTime
-			for i, entry := range entries {
+			for _, entry := range entries {
 				feed.Add(&feeds.Item{
 					Title:       "LaterRSS Link",
 					Link:        &feeds.Link{Href: entry.URL},
+					Author:      author,
 					Description: entry.Description,
 					Created:     entry.ShowTime,
-					Id:          strconv.Itoa(i),
+					Id:          entry.URL,
 				})
 			}
 		}
