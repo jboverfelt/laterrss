@@ -18,32 +18,6 @@ import (
 	_ "github.com/lib/pq"
 )
 
-const homeTmplStr = `
-	<!DOCTYPE html>
-	<html>
-		<head>
-			<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/picnic">
-			<style>
-				form {
-					padding: 10em;
-				}
-
-				input {
-					margin-bottom: 5px;
-				}
-			</style>
-		</head>
-		<body>
-			<form method="POST" action="/" class="flex center">
-				<input type="text" name="url" placeholder="url"></input>					
-				<input type="text" name="description" placeholder="description"></input>
-				<input type="text" name="time_delay" placeholder="time delay"></input>
-				<input type="submit" class="button" value="Submit"></input>
-			</form>
-		</body>
-	</html>
-`
-
 type entry struct {
 	URL         string    `db:"url"`
 	Description string    `db:"description"`
@@ -143,15 +117,6 @@ func handleAddURL(db *sqlx.DB) http.HandlerFunc {
 
 		http.Redirect(w, r, "/", http.StatusFound)
 	}
-}
-
-func migrations() []migration.Migrator {
-	return []migration.Migrator{createEntries}
-}
-
-func createEntries(tx migration.LimitedTx) error {
-	_, err := tx.Exec("CREATE TABLE entries (url text, description text, show_time timestamp)")
-	return err
 }
 
 func genRSS(db *sqlx.DB) http.HandlerFunc {
