@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -157,17 +158,22 @@ func genRSS(db *sqlx.DB) http.HandlerFunc {
 	author := &feeds.Author{Name: "Justin Overfelt"}
 
 	return func(w http.ResponseWriter, r *http.Request) {
+		self, err := url.JoinPath("https://"+r.Host, r.URL.String())
+		if err != nil {
+			http.Error(w, fmt.Sprintf("Feed generation error: %v", err), http.StatusInternalServerError)
+			return
+		}
 		// generate the RSS feed upon request
 		feed := feeds.Feed{
 			Title:       "LaterRSS",
 			Author:      author,
-			Link:        &feeds.Link{Href: r.URL.String(), Rel: "self"},
+			Link:        &feeds.Link{Href: self, Rel: "self"},
 			Description: "Links to read later",
 		}
 
 		// rip through database in descending time order and generate the rss feed
 		var entries []entry
-		err := db.Select(&entries, "SELECT * FROM entries WHERE show_time < now() ORDER BY show_time DESC")
+		err = db.Select(&entries, "SELECT * FROM entries WHERE show_time < now() ORDER BY show_time DESC")
 		if err != nil {
 			http.Error(w, fmt.Sprintf("Database error: %v", err), http.StatusInternalServerError)
 			return
