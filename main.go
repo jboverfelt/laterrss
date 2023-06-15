@@ -18,12 +18,6 @@ import (
 	_ "github.com/lib/pq"
 )
 
-type entry struct {
-	URL         string    `db:"url"`
-	Description string    `db:"description"`
-	ShowTime    time.Time `db:"show_time"`
-}
-
 func check(err error) {
 	if err != nil {
 		panic(err)
@@ -55,79 +49,80 @@ func main() {
 	mux.Group(func(pub chi.Router) {
 		pub.Use(middleware.Throttle(25))
 
-		pub.Get("/feed", genRSS(db))
+		pub.Method(http.MethodGet, "/feed", genRSS(db))
 	})
 
 	mux.Group(func(authed chi.Router) {
 		authed.Use(middleware.BasicAuth("Restricted", creds))
 
-		authed.Get("/", home(homeTmpl))
-		authed.Post("/", handleAddURL(db))
+		authed.Method(http.MethodGet, "/", home(homeTmpl))
+		authed.Method(http.MethodPost, "/", handleAddURL(db))
 	})
 
 	log.Printf("Listening on %s\n", port)
 	log.Fatal(http.ListenAndServe(":"+port, mux))
 }
 
-func home(tmpl *template.Template) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+func home(tmpl *template.Template) http.Handler {
+	return NewHandler(func(w http.ResponseWriter, r *http.Request) error {
 		err := tmpl.Execute(w, nil)
 		if err != nil {
-			log.Printf("error rendering home template: %v", err)
+			msg := fmt.Sprintf("error rendering home template: %v", err)
+			return StatusError{message: msg, code: http.StatusInternalServerError}
 		}
-	}
+
+		return nil
+	})
 }
 
-func handleAddURL(db *sqlx.DB) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		tx := db.MustBegin()
-
+func handleAddURL(db *sqlx.DB) http.Handler {
+	return NewHandler(func(w http.ResponseWriter, r *http.Request) error {
 		u := r.FormValue("url")
 		desc := r.FormValue("description")
 		timeDelay := r.FormValue("time_delay")
 
 		timeDelayDur, err := time.ParseDuration(timeDelay)
 		if err != nil {
-			_ = tx.Rollback()
-			http.Error(w, "Invalid duration", http.StatusBadRequest)
-			return
+			return StatusError{
+				message: fmt.Sprintf("Invalid duration: %v", timeDelay),
+				code:    http.StatusBadRequest,
+			}
 		}
 
-		showTime := time.Now().Add(timeDelayDur)
+		showTime := time.Now().UTC().Add(timeDelayDur)
 
 		row := entry{
 			URL:         u,
 			Description: desc,
 			ShowTime:    showTime,
 		}
-		// save values to postgres db
-		// convert time delay into a UTC time when it should appear in the feed
 
-		_, err = tx.NamedExec("INSERT INTO entries (url, description, show_time) VALUES (:url, :description, :show_time)", &row)
+		err = InsertEntry(db, row)
 		if err != nil {
-			err = tx.Rollback()
-			http.Error(w, fmt.Sprintf("Database error: %v", err), http.StatusInternalServerError)
-			return
-		}
-
-		err = tx.Commit()
-		if err != nil {
-			http.Error(w, fmt.Sprintf("Failed to add url: %v", err), http.StatusInternalServerError)
+			return StatusError{
+				message: fmt.Sprintf("Database error %v", err),
+				code:    http.StatusInternalServerError,
+			}
 		}
 
 		http.Redirect(w, r, "/", http.StatusFound)
-	}
+
+		return nil
+	})
 }
 
-func genRSS(db *sqlx.DB) http.HandlerFunc {
+func genRSS(db *sqlx.DB) http.Handler {
 	author := &feeds.Author{Name: "Justin Overfelt"}
 
-	return func(w http.ResponseWriter, r *http.Request) {
+	return NewHandler(func(w http.ResponseWriter, r *http.Request) error {
 		self, err := url.JoinPath("https://"+r.Host, r.URL.String())
 		if err != nil {
-			http.Error(w, fmt.Sprintf("Feed generation error: %v", err), http.StatusInternalServerError)
-			return
+			return StatusError{
+				message: fmt.Sprintf("Feed generation error: %v", err),
+				code:    http.StatusInternalServerError,
+			}
 		}
+
 		// generate the RSS feed upon request
 		feed := feeds.Feed{
 			Title:       "LaterRSS",
@@ -137,11 +132,12 @@ func genRSS(db *sqlx.DB) http.HandlerFunc {
 		}
 
 		// rip through database in descending time order and generate the rss feed
-		var entries []entry
-		err = db.Select(&entries, "SELECT * FROM entries WHERE show_time < now() ORDER BY show_time DESC")
+		entries, err := GetFeedEntries(db)
 		if err != nil {
-			http.Error(w, fmt.Sprintf("Database error: %v", err), http.StatusInternalServerError)
-			return
+			return StatusError{
+				message: fmt.Sprintf("Database error: %v", err),
+				code:    http.StatusInternalServerError,
+			}
 		}
 
 		if len(entries) > 0 {
@@ -160,8 +156,12 @@ func genRSS(db *sqlx.DB) http.HandlerFunc {
 
 		err = feed.WriteAtom(w)
 		if err != nil {
-			http.Error(w, fmt.Sprintf("Feed write error: %v", err), http.StatusInternalServerError)
-			return
+			return StatusError{
+				message: fmt.Sprintf("Feed write error: %v", err),
+				code:    http.StatusInternalServerError,
+			}
 		}
-	}
+
+		return nil
+	})
 }
