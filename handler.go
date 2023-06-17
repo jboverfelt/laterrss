@@ -1,8 +1,11 @@
 package main
 
 import (
+	"crypto/md5"
 	"errors"
+	"fmt"
 	"net/http"
+	"time"
 )
 
 type StatusError struct {
@@ -32,4 +35,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func NewHandler(h func(w http.ResponseWriter, r *http.Request) error) *Handler {
 	return &Handler{h: h}
+}
+
+func etagMatch(r *http.Request, updated time.Time) (string, bool) {
+	sentEtag := r.Header.Get("If-None-Match")
+	curEtag := fmt.Sprintf(`"%x"`, md5.Sum([]byte(updated.String())))
+
+	if sentEtag == curEtag {
+		return "", true
+	}
+
+	return curEtag, false
 }

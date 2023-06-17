@@ -152,6 +152,15 @@ func genRSS(db *sqlx.DB) http.Handler {
 					Id:          entry.URL,
 				})
 			}
+
+			// dont send the full feed if it is unchanged
+			sum, match := etagMatch(r, feed.Updated)
+			if match {
+				w.WriteHeader(http.StatusNotModified)
+				return nil
+			} else {
+				w.Header().Set("Etag", sum)
+			}
 		}
 
 		err = feed.WriteAtom(w)
