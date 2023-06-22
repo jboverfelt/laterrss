@@ -1,8 +1,11 @@
 package main
 
 import (
+	"embed"
+	"encoding/xml"
 	"fmt"
 	"html/template"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
@@ -24,6 +27,9 @@ func check(err error) {
 	}
 }
 
+//go:embed public
+var public embed.FS
+
 func main() {
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -43,13 +49,17 @@ func main() {
 	creds := make(map[string]string)
 	creds[user] = password
 
-	homeTmpl := template.Must(template.New("home").Parse(homeTmplStr))
+	assets, err := fs.Sub(public, "public")
+	check(err)
+
+	homeTmpl := template.Must(template.ParseFS(assets, "*.tmpl"))
 
 	mux := chi.NewMux()
 	mux.Group(func(pub chi.Router) {
 		pub.Use(middleware.Throttle(25))
 
 		pub.Method(http.MethodGet, "/feed", genRSS(db))
+		pub.Method(http.MethodGet, "/public/*", http.StripPrefix("/public/", http.FileServer(http.FS(assets))))
 	})
 
 	mux.Group(func(authed chi.Router) {
@@ -65,7 +75,7 @@ func main() {
 
 func home(tmpl *template.Template) http.Handler {
 	return NewHandler(func(w http.ResponseWriter, r *http.Request) error {
-		err := tmpl.Execute(w, nil)
+		err := tmpl.ExecuteTemplate(w, "home", nil)
 		if err != nil {
 			msg := fmt.Sprintf("error rendering home template: %v", err)
 			return StatusError{message: msg, code: http.StatusInternalServerError}
@@ -89,7 +99,7 @@ func handleAddURL(db *sqlx.DB) http.Handler {
 			}
 		}
 
-		showTime := time.Now().UTC().Add(timeDelayDur)
+		showTime := time.Now().Add(timeDelayDur)
 
 		row := entry{
 			URL:         u,
@@ -163,7 +173,11 @@ func genRSS(db *sqlx.DB) http.Handler {
 			}
 		}
 
-		err = feed.WriteAtom(w)
+		fmt.Fprint(w, xml.Header)
+		fmt.Fprintln(w, `<?xml-stylesheet href="/public/xsl/feed.xsl" type="text/xsl"?>`)
+
+		atomFeed := &feeds.Atom{Feed: &feed}
+		err = xml.NewEncoder(w).Encode(atomFeed.FeedXml())
 		if err != nil {
 			return StatusError{
 				message: fmt.Sprintf("Feed write error: %v", err),
