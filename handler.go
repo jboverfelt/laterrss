@@ -41,9 +41,5 @@ func etagMatch(r *http.Request, updated time.Time) (string, bool) {
 	sentEtag := r.Header.Get("If-None-Match")
 	curEtag := fmt.Sprintf(`"%x"`, md5.Sum([]byte(updated.String())))
 
-	if sentEtag == curEtag {
-		return "", true
-	}
-
-	return curEtag, false
+	return curEtag, sentEtag == curEtag
 }
