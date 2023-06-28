@@ -3,10 +3,12 @@ package main
 import (
 	"time"
 
+	"github.com/gofrs/uuid"
 	"github.com/jmoiron/sqlx"
 )
 
 type entry struct {
+	ID          uuid.UUID `db:"id"`
 	URL         string    `db:"url"`
 	Description string    `db:"description"`
 	ShowTime    time.Time `db:"show_time"`
@@ -14,7 +16,7 @@ type entry struct {
 
 func InsertEntry(db *sqlx.DB, e entry) error {
 	tx := db.MustBegin()
-	_, err := tx.NamedExec("INSERT INTO entries (url, description, show_time) VALUES (:url, :description, :show_time)", &e)
+	_, err := tx.NamedExec("INSERT INTO entries (id, url, description, show_time) VALUES (:id, :url, :description, :show_time)", &e)
 	if err != nil {
 		_ = tx.Rollback()
 		return err

@@ -15,6 +15,7 @@ import (
 	"github.com/BurntSushi/migration"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/gofrs/uuid"
 	"github.com/gorilla/feeds"
 	"github.com/jmoiron/sqlx"
 
@@ -87,6 +88,7 @@ func home(tmpl *template.Template) http.Handler {
 
 func handleAddURL(db *sqlx.DB) http.Handler {
 	return NewHandler(func(w http.ResponseWriter, r *http.Request) error {
+		id := uuid.Must(uuid.NewV4())
 		u := r.FormValue("url")
 		desc := r.FormValue("description")
 		timeDelay := r.FormValue("time_delay")
@@ -102,6 +104,7 @@ func handleAddURL(db *sqlx.DB) http.Handler {
 		showTime := time.Now().Add(timeDelayDur)
 
 		row := entry{
+			ID:          id,
 			URL:         u,
 			Description: desc,
 			ShowTime:    showTime,
@@ -159,7 +162,7 @@ func genRSS(db *sqlx.DB) http.Handler {
 					Author:      author,
 					Description: entry.Description,
 					Created:     entry.ShowTime,
-					Id:          entry.URL,
+					Id:          fmt.Sprintf("urn:uuid:%s", entry.ID.String()),
 				})
 			}
 
