@@ -4,7 +4,7 @@ build:
 	go build
 
 push:
-	ko build --bare .
+	KO_DOCKER_REPO="registry.fly.io/laterrss" ko build --bare --platform "linux/amd64" .
 
 deploy:
 	fly deploy
