@@ -1,0 +1,13 @@
+image: alpine/edge
+packages:
+  - go
+  - golangci-lint
+sources:
+  - https://git.sr.ht/~jboverfelt/laterrss
+tasks:
+  - build: |
+      cd laterrss
+      go build
+  - lint: |
+      cd laterrss
+      golangci-lint run
