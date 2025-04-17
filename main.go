@@ -176,8 +176,21 @@ func genRSS(db *sqlx.DB) http.Handler {
 			}
 		}
 
-		fmt.Fprint(w, xml.Header)
-		fmt.Fprintln(w, `<?xml-stylesheet href="/public/xsl/feed.xsl" type="text/xsl"?>`)
+		_, err = fmt.Fprint(w, xml.Header)
+		if err != nil {
+			return StatusError{
+				message: fmt.Sprintf("Feed write error: %v", err),
+				code:    http.StatusInternalServerError,
+			}
+		}
+
+		_, err = fmt.Fprintln(w, `<?xml-stylesheet href="/public/xsl/feed.xsl" type="text/xsl"?>`)
+		if err != nil {
+			return StatusError{
+				message: fmt.Sprintf("Feed write error: %v", err),
+				code:    http.StatusInternalServerError,
+			}
+		}
 
 		atomFeed := &feeds.Atom{Feed: &feed}
 		err = xml.NewEncoder(w).Encode(atomFeed.FeedXml())
