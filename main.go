@@ -15,7 +15,7 @@ import (
 	"github.com/BurntSushi/migration"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
-	"github.com/gofrs/uuid"
+	"github.com/gofrs/uuid/v5"
 	"github.com/gorilla/feeds"
 	"github.com/jmoiron/sqlx"
 
