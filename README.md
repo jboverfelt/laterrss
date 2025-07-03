@@ -21,7 +21,7 @@ As it stands now, it is fully functional for my needs and most importantly the b
 
 Obviously since this is using Basic Auth you should never, ever run this without TLS.
 
-# Contributing
+## Contributing
 
 You can submit patches to the [mailing list](https://lists.sr.ht/~jboverfelt/public-inbox) and I'll most likely review them.
 
