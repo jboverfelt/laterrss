@@ -20,3 +20,9 @@ This was something I built for myself, so it only supports a single user. The Ba
 As it stands now, it is fully functional for my needs and most importantly the bulk of the code could be banged out on a single train ride from Baltimore to New York.
 
 Obviously since this is using Basic Auth you should never, ever run this without TLS.
+
+# Contributing
+
+You can submit patches to the [mailing list](https://lists.sr.ht/~jboverfelt/public-inbox) and I'll most likely review them.
+
+You can also report issues and ask questions on the mailing list.
