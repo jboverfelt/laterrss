@@ -25,6 +25,12 @@ func InsertEntry(db *sqlx.DB, e entry) error {
 	return tx.Commit()
 }
 
+func GetLastUpdated(db *sqlx.DB) (time.Time, error) {
+	var lastUpdated time.Time
+	err := db.Get(&lastUpdated, "SELECT COALESCE(MAX(show_time), now()) FROM entries WHERE show_time < now()")
+	return lastUpdated, err
+}
+
 func GetFeedEntries(db *sqlx.DB) ([]entry, error) {
 	var entries []entry
 	err := db.Select(&entries, "SELECT * FROM entries WHERE show_time < now() ORDER BY show_time DESC")

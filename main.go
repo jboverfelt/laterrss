@@ -1,10 +1,12 @@
 package main
 
 import (
+	"crypto/md5"
 	"embed"
 	"encoding/xml"
 	"fmt"
 	"html/template"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -136,15 +138,22 @@ func genRSS(db *sqlx.DB) http.Handler {
 			}
 		}
 
-		// generate the RSS feed upon request
-		feed := feeds.Feed{
-			Title:       "LaterRSS",
-			Author:      author,
-			Link:        &feeds.Link{Href: self, Rel: "self"},
-			Description: "Links to read later",
+		lastUpdated, err := GetLastUpdated(db)
+		if err != nil {
+			return StatusError{
+				message: fmt.Sprintf("Database error: %v", err),
+				code:    http.StatusInternalServerError,
+			}
 		}
 
-		// rip through database in descending time order and generate the rss feed
+		curEtag := fmt.Sprintf(`"%x"`, md5.Sum([]byte(lastUpdated.String())))
+		if r.Header.Get("If-None-Match") == curEtag {
+			w.Header().Set("Etag", curEtag)
+			w.WriteHeader(http.StatusNotModified)
+			return nil
+		}
+		w.Header().Set("Etag", curEtag)
+
 		entries, err := GetFeedEntries(db)
 		if err != nil {
 			return StatusError{
@@ -153,54 +162,58 @@ func genRSS(db *sqlx.DB) http.Handler {
 			}
 		}
 
-		if len(entries) > 0 {
-			feed.Updated = entries[0].ShowTime
-			for _, entry := range entries {
-				feed.Add(&feeds.Item{
-					Title:       "LaterRSS Link",
-					Link:        &feeds.Link{Href: entry.URL},
-					Author:      author,
-					Description: entry.Description,
-					Created:     entry.ShowTime,
-					Id:          fmt.Sprintf("urn:uuid:%s", entry.ID.String()),
-				})
-			}
-
-			// dont send the full feed if it is unchanged
-			sum, match := etagMatch(r, feed.Updated)
-			if match {
-				w.WriteHeader(http.StatusNotModified)
-				return nil
-			} else {
-				w.Header().Set("Etag", sum)
-			}
+		feed := feeds.Feed{
+			Title:       "LaterRSS",
+			Author:      author,
+			Link:        &feeds.Link{Href: self, Rel: "self"},
+			Description: "Links to read later",
+			Updated:     lastUpdated,
 		}
 
-		_, err = fmt.Fprint(w, xml.Header)
-		if err != nil {
-			return StatusError{
-				message: fmt.Sprintf("Feed write error: %v", err),
-				code:    http.StatusInternalServerError,
-			}
-		}
+		addEntriesToFeed(entries, &feed, author)
 
-		_, err = fmt.Fprintln(w, `<?xml-stylesheet href="/public/xsl/feed.xsl" type="text/xsl"?>`)
-		if err != nil {
-			return StatusError{
-				message: fmt.Sprintf("Feed write error: %v", err),
-				code:    http.StatusInternalServerError,
-			}
-		}
-
-		atomFeed := &feeds.Atom{Feed: &feed}
-		err = xml.NewEncoder(w).Encode(atomFeed.FeedXml())
-		if err != nil {
-			return StatusError{
-				message: fmt.Sprintf("Feed write error: %v", err),
-				code:    http.StatusInternalServerError,
-			}
-		}
-
-		return nil
+		return writeFeed(w, feed)
 	})
+}
+
+func addEntriesToFeed(entries []entry, feed *feeds.Feed, author *feeds.Author) {
+	for _, entry := range entries {
+		feed.Add(&feeds.Item{
+			Title:       "LaterRSS Link",
+			Link:        &feeds.Link{Href: entry.URL},
+			Author:      author,
+			Description: entry.Description,
+			Created:     entry.ShowTime,
+			Id:          fmt.Sprintf("urn:uuid:%s", entry.ID.String()),
+		})
+	}
+}
+
+func writeFeed(w io.Writer, feed feeds.Feed) error {
+	_, err := fmt.Fprint(w, xml.Header)
+	if err != nil {
+		return StatusError{
+			message: fmt.Sprintf("Feed write error: %v", err),
+			code:    http.StatusInternalServerError,
+		}
+	}
+
+	_, err = fmt.Fprintln(w, `<?xml-stylesheet href="/public/xsl/feed.xsl" type="text/xsl"?>`)
+	if err != nil {
+		return StatusError{
+			message: fmt.Sprintf("Feed write error: %v", err),
+			code:    http.StatusInternalServerError,
+		}
+	}
+
+	atomFeed := &feeds.Atom{Feed: &feed}
+	err = xml.NewEncoder(w).Encode(atomFeed.FeedXml())
+	if err != nil {
+		return StatusError{
+			message: fmt.Sprintf("Feed write error: %v", err),
+			code:    http.StatusInternalServerError,
+		}
+	}
+
+	return nil
 }
