@@ -1,4 +1,4 @@
-# laterrss [![builds.sr.ht status](https://builds.sr.ht/~jboverfelt/laterrss.svg)](https://builds.sr.ht/~jboverfelt/laterrss?)
+# laterrss [![CI](https://github.com/jboverfelt/laterrss/actions/workflows/ci.yml/badge.svg)](https://github.com/jboverfelt/laterrss/actions/workflows/ci.yml)
 
 A web service that takes a link, a description, and a time delay and publishes the link + description to an Atom feed after the specified delay. The Atom feed is public but the link submission is protected by Basic Auth.
 
